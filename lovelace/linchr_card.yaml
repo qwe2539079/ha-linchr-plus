@@ -51,7 +51,7 @@ cards:
         vertical: true
 
   - type: statistics-graph
-    title: 充电明细（每单电量）
+    title: 充电明细（每日电量）
     icon: mdi:chart-line
     chart_type: line
     period: day
@@ -60,7 +60,7 @@ cards:
       - change
     entities:
       - entity: linchr:00000000_0000_4000_8000_000000000001_energy
-        name: 每单电量
+        name: 每日电量
     # 旧版 HA（<2024.8）如提示 stat_types 非法，改成：
     # stat_type: change
 
@@ -128,7 +128,7 @@ cards:
 #     show: false
 # series:
 #   - entity: linchr:00000000_0000_4000_8000_000000000001_energy
-#     name: 每单电量
+#     name: 每日电量
 #     type: line
 #     color: "#10b981"
 #     unit: kWh

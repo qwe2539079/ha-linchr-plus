@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import re
-from datetime import datetime, time as dt_time
+from datetime import datetime, time as dt_time, timedelta, timezone
 from typing import Any
+
+LINCHR_TZ = timezone(timedelta(hours=8))
 
 # chargeStatus 语义（云平台返回的充电状态码）
 CHARGE_STATUS_MAP: dict[int, str] = {
@@ -16,13 +19,13 @@ CHARGE_STATUS_MAP: dict[int, str] = {
     5: "fault",
 }
 
-# gunStatus 仅在 chargeStatus 缺失时兜底；4 对应"插枪待机"，需按实车校准
+# 五菱交流桩待机时，插枪前后 gunStatus 从 4 变为 2。
 GUN_STATUS_MAP: dict[int, str] = {
     0: "idle",
     1: "idle",
     2: "plugged",
     3: "charging",
-    4: "plugged",
+    4: "idle",
 }
 
 STATUS_OPTIONS = ["idle", "plugged", "charging", "finished", "fault"]
@@ -171,21 +174,20 @@ def gun_status_key(realtime: dict[str, Any] | None) -> str | None:
         power = 0.0
     if power >= 0.1:
         return "charging"
-    charge_status = realtime.get("chargeStatus")
-    mapped: str | None = None
-    if isinstance(charge_status, (int, float)):
-        mapped = CHARGE_STATUS_MAP.get(int(charge_status))
+    mapped = CHARGE_STATUS_MAP.get(status_code(realtime.get("chargeStatus")))
     if mapped in ("charging", "finished", "fault"):
         return mapped
-    gun_status = realtime.get("gunStatus")
-    if isinstance(gun_status, (int, float)):
-        # gunStatus=4 时观察到 lastConnectTime 与插枪事件同步更新，判定为"已插枪待机"
-        if int(gun_status) == 4:
-            return "plugged"
-        fallback = GUN_STATUS_MAP.get(int(gun_status))
-        if fallback:
-            return fallback
-    return mapped
+    return GUN_STATUS_MAP.get(status_code(realtime.get("gunStatus")), mapped)
+
+
+def status_code(value: Any) -> int | None:
+    """接受整数和云端返回的数字字符串，避免将异常值截断为正常状态。"""
+    if isinstance(value, str):
+        value = value.strip()
+        return int(value) if value in ("0", "1", "2", "3", "4", "5") else None
+    if type(value) in (float, int) and value in CHARGE_STATUS_MAP:
+        return int(value)
+    return None
 
 
 _CARD_EXPIRY_RE = re.compile(
@@ -202,7 +204,7 @@ def parse_card_expiry(text: str | None) -> datetime | None:
         return None
     month, day, year, hour, minute, second = (int(x) for x in match.groups())
     try:
-        return datetime(year, month, day, hour, minute, second)
+        return datetime(year, month, day, hour, minute, second, tzinfo=LINCHR_TZ)
     except ValueError:
         return None
 
@@ -211,7 +213,9 @@ def days_until(target: datetime | None, now: datetime | None = None) -> int | No
     """距目标时间还有多少天（已过期为负数）。"""
     if target is None:
         return None
-    reference = now or datetime.now()
+    reference = now or datetime.now(target.tzinfo)
+    if reference.tzinfo is None and target.tzinfo is not None:
+        reference = reference.replace(tzinfo=target.tzinfo)
     return int((target - reference).days)
 
 
@@ -230,41 +234,34 @@ def history_start_year(band_year: int | None, years: int, now_year: int) -> int:
     return min(start, now_year)
 
 
-def order_statistic_points(rows: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    """订单 → 长期统计数据点（每单一点，按时间升序，sum 为累计电量）。
-
-    返回 ``{"start": datetime, "state": 本单电量, "sum": 累计电量}``。
-    """
-    points: list[tuple[datetime, float]] = []
+def order_statistic_points(
+    rows: list[dict[str, Any] | None] | None,
+) -> list[dict[str, Any]]:
+    """按订单开始时间归入北京时间整点，保留原始逐笔订单。"""
+    hourly: dict[datetime, int] = {}
     for row in rows or []:
         if not isinstance(row, dict):
             continue
-        raw = row.get("starttime")
-        if not isinstance(raw, str) or len(raw) < 19:
+        start = parse_iso_datetime(row.get("starttime"))
+        if start is None:
             continue
-        try:
-            start = datetime.strptime(raw[:19], "%Y-%m-%d %H:%M:%S").astimezone()
-        except ValueError:
-            continue
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=LINCHR_TZ)
+        hour = start.astimezone(LINCHR_TZ).replace(minute=0, second=0, microsecond=0)
         try:
             energy = float(row.get("power") or 0)
         except (TypeError, ValueError):
-            energy = 0.0
-        if energy <= 0:
             continue
-        points.append((start, energy))
+        if not math.isfinite(energy) or energy <= 0:
+            continue
+        # 云端电量精度为 0.001 kWh，按 Wh 累加以免浮点误差。
+        hourly[hour] = hourly.get(hour, 0) + round(energy * 1000)
 
-    points.sort(key=lambda item: item[0])
     data: list[dict[str, Any]] = []
-    total = 0.0
-    seen: set[datetime] = set()
-    for start, energy in points:
-        if start in seen:  # 同一秒多单合并为一点
-            continue
-        seen.add(start)
-        value = round(energy, 3)
-        total = round(total + value, 3)
-        data.append({"start": start, "state": value, "sum": total})
+    total = 0
+    for hour, wh in sorted(hourly.items()):
+        total += wh
+        data.append({"start": hour, "state": wh / 1000, "sum": total / 1000})
     return data
 
 

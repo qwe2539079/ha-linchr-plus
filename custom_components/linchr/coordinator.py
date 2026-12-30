@@ -33,6 +33,7 @@ from .const import (
 )
 from .statistics import async_import_orders
 from .util import (
+    LINCHR_TZ,
     days_until,
     gun_status_key,
     history_start_year,
@@ -41,6 +42,7 @@ from .util import (
     parse_duration_minutes,
     parse_iso_datetime,
     reserve_window,
+    status_code,
     summarize_orders,
     switch_is_on,
 )
@@ -83,7 +85,7 @@ class LinchrGunData:
         except (TypeError, ValueError):
             pass
         charge_status = self.realtime.get("chargeStatus")
-        return isinstance(charge_status, (int, float)) and int(charge_status) in (1, 2)
+        return status_code(charge_status) in (1, 2)
 
     @property
     def soc(self) -> float | None:
@@ -109,7 +111,10 @@ class LinchrGunData:
 
     @property
     def last_connect(self) -> datetime | None:
-        return parse_iso_datetime(self.realtime.get("lastConnectTime"))
+        value = parse_iso_datetime(self.realtime.get("lastConnectTime"))
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=LINCHR_TZ)
+        return value
 
     @property
     def reserve_window(self) -> str | None:
@@ -188,6 +193,7 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
         self._lifetime: dict[str, Any] = {}
         self._lifetime_task: asyncio.Task | None = None
         self._lifetime_loaded = False
+        self._history_retry_at: datetime | None = None
         self._card_notified: dict[str, str] = {}
         self._history_years = int(
             entry.options.get(CONF_HISTORY_YEARS, DEFAULT_HISTORY_YEARS)
@@ -248,12 +254,14 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
         self._initialized = True
         self._sync_token()
         self._notify_card_expiry(data)
+        if self._lifetime_loaded:
+            await self.async_ensure_lifetime()
         return data
 
     # ---- 通知 ----
     def _notify_card_expiry(self, data: dict[str, LinchrGunData]) -> None:
         """物联网卡剩余天数不足阈值时，每天在 HA 消息中心提示一次。"""
-        today = datetime.now().date().isoformat()
+        today = datetime.now(LINCHR_TZ).date().isoformat()
         for device_id, gun in data.items():
             days = gun.card_days_left
             if days is None or days > CARD_WARNING_DAYS:
@@ -430,17 +438,23 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
             return
         if self._lifetime_task is not None and not self._lifetime_task.done():
             return
+        # 网络或统计服务故障时，避免每次实时轮询都重新拉取全部历史。
+        now = datetime.now(timezone.utc)
+        if self._history_retry_at and now < self._history_retry_at:
+            return
         _LOGGER.info("开始拉取领充全部年份充电记录")
-        self._lifetime_task = self.hass.async_create_background_task(
+        self._history_retry_at = now + timedelta(hours=1)
+        self._lifetime_task = self.entry.async_create_background_task(
+            self.hass,
             self._async_refresh_lifetime(), name="linchr-lifetime-history"
         )
 
     def _lifetime_needs_refresh(self) -> bool:
-        # 缓存里没有成功写入统计的标记时，即使汇总还在有效期内也要重算一次，
-        # 否则升级到带统计功能的版本后永远补不上统计表。
-        if "recorder" in self.hass.config.components and not self._lifetime.get(
+        if self._lifetime.get("history_format") != "hourly_v1":
+            return True
+        if "recorder" in self.hass.config.components and self._lifetime.get(
             "stats_written"
-        ):
+        ) in (None, "failed"):
             return True
         if int(self._lifetime.get("years") or 0) != self._history_years:
             return True
@@ -471,7 +485,17 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
                 _LOGGER.debug("拉取 %s 全部历史失败：%s", device_id, err)
                 continue
             summary = summarize_orders(rows)
-            summary["updated"] = datetime.now().isoformat(timespec="seconds")
+            summary["years"] = self._history_years
+            # 逐笔保留原始时间和电量，不把账号、位置等无关字段写入本地缓存。
+            summary["orders"] = [
+                {
+                    k: row[k]
+                    for k in ("orderid", "orderno", "starttime", "endtime", "power")
+                    if k in row
+                }
+                for row in rows
+            ]
+            summary["updated"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
             summaries[device_id] = summary
             rows_by_device[device_id] = rows
             _LOGGER.info(
@@ -481,10 +505,12 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
                 summary["total_energy"],
             )
 
-        if not summaries:
+        # 查询不完整时保留上次完整快照，避免部分设备或分页缺失导致累计量回退。
+        if len(summaries) != len(devices) or not summaries:
             return
         self._lifetime = {
-            "updated": datetime.now().isoformat(timespec="seconds"),
+            "history_format": "hourly_v1",
+            "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "years": self._history_years,
             "devices": summaries,
         }
@@ -494,8 +520,13 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
             self.async_set_updated_data(self.data)
 
         # 明细写入长期统计，供折线图卡片使用（实体本身不变）
+        if "recorder" not in self.hass.config.components:
+            return
         written = 0
         for device_id, rows in rows_by_device.items():
+            if not rows:
+                written += 1
+                continue
             info = devices.get(device_id) or {}
             name = str(info.get("deviceName") or info.get("deviceSN") or device_id)
             try:
@@ -504,16 +535,17 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
             except Exception as err:  # noqa: BLE001 - 统计写入失败不影响实体
                 _LOGGER.warning("写入 %s 充电明细统计失败：%s", device_id, err)
 
-        # 记一次尝试结果：成功记时间，失败记 failed，避免每次启动都重拉
+        # recorder 接受整批数据后才记录成功，未成功的批次在退避后重试。
         self._lifetime["stats_written"] = (
-            datetime.now().isoformat(timespec="seconds") if written else "failed"
+            datetime.now(timezone.utc).isoformat(timespec="seconds")
+            if written == len(rows_by_device) else "failed"
         )
         await self._store.async_save(self._lifetime)
 
     async def _async_fetch_all_orders(
         self, device_id: str, info: dict[str, Any]
     ) -> list[dict[str, Any]]:
-        now = datetime.now()
+        now = datetime.now(LINCHR_TZ)
         band = parse_iso_datetime(info.get("bandTime"))
         start_year = history_start_year(band.year if band else None, self._history_years, now.year)
         rows: list[dict[str, Any]] = []
@@ -527,17 +559,25 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
                     page_index=page,
                     page_count=100,
                 )
-                items = data.get("orderList") or []
-                total = int(data.get("total") or 0)
-                if not items:
-                    # 该年没有记录，直接跳过剩余分页
-                    if page == 1:
-                        _LOGGER.debug("领充 %s 在 %s 年无充电记录，跳过", device_id, year)
+                items = data.get("orderList")
+                try:
+                    total = int(data["total"]) if data.get("total") is not None else None
+                except (ValueError, TypeError) as err:
+                    raise LinchrError("历史订单总数格式异常") from err
+                if items is None and total == 0 and not collected:
                     break
+                if not isinstance(items, list) or not all(isinstance(r, dict) for r in items):
+                    raise LinchrError("历史订单列表格式异常")
                 rows.extend(items)
                 collected += len(items)
-                if collected >= total:
+                if total is not None and collected == total:
                     break
+                if total is None and len(items) < 100:
+                    break
+                if not items or (total is not None and collected > total):
+                    raise LinchrError("历史订单分页数量与总数不一致")
+            else:
+                raise LinchrError("历史订单超过分页上限")
         return rows
 
     def _apply_lifetime(self) -> None:

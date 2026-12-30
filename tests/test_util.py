@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import importlib.util
+from datetime import datetime, timedelta, timezone
 import pathlib
 import sys
 import unittest
@@ -113,11 +114,19 @@ class OrderTests(unittest.TestCase):
 
 
 class StatusTests(unittest.TestCase):
-    def test_plugged_waiting(self):
-        self.assertEqual(
-            util.gun_status_key({"power": 0.0, "chargeStatus": 0, "gunStatus": 4}),
-            "plugged",
-        )
+    def test_plug_transition_while_idle(self):
+        for code, key in [(4, "idle"), (2, "plugged"), ("4", "idle"), ("2", "plugged")]:
+            with self.subTest(code=code):
+                self.assertEqual(
+                    util.gun_status_key({"power": 0, "chargeStatus": 0, "gunStatus": code}),
+                    key,
+                )
+
+    def test_charge_status_precedes_connector(self):
+        for code, key in [(1, "charging"), ("2", "charging"), (3, "finished"),
+                          (4, "fault"), (5, "fault")]:
+            self.assertEqual(util.gun_status_key({"chargeStatus": code, "gunStatus": 4}), key)
+        self.assertIsNone(util.gun_status_key({"gunStatus": 2.9}))
 
     def test_charging_by_power(self):
         self.assertEqual(
@@ -155,6 +164,12 @@ class TrafficCardTests(unittest.TestCase):
         self.assertIsNotNone(dt)
         self.assertEqual((dt.year, dt.month, dt.day), (2027, 9, 30))
         self.assertEqual((dt.hour, dt.minute), (23, 59))
+
+    def test_expiry_in_beijing_even_on_utc_host(self):
+        expiry = util.parse_card_expiry("到期时间：01/01/2028 00:00:00")
+        self.assertEqual(expiry.utcoffset(), timedelta(hours=8))
+        self.assertEqual(util.days_until(expiry, datetime(2027, 12, 31, 16, tzinfo=timezone.utc)), 0)
+        self.assertIsInstance(util.days_until(expiry), int)
 
     def test_parse_expiry_chinese_colon(self):
         self.assertIsNotNone(util.parse_card_expiry("到期时间：10/01/2028 00:00:00"))
@@ -232,6 +247,26 @@ class OrderStatisticTests(unittest.TestCase):
         self.assertEqual([p["state"] for p in points], [3.0, 5.0])
         self.assertEqual([p["sum"] for p in points], [3.0, 8.0])
         self.assertEqual(points[0]["start"].hour, 10)
+
+    def test_same_second_orders_and_hour_boundaries(self):
+        rows = [
+            {"starttime": "2026-04-02 00:00:00", "power": "0.001"},
+            {"starttime": "2026-04-01 23:59:59", "power": 1.222},
+            {"starttime": "2026-04-01 23:59:59", "power": 2.331},
+            {"starttime": "2026-04-01T15:01:12.123Z", "power": 4.111},
+        ]
+        original = [row.copy() for row in rows]
+        points = util.order_statistic_points(rows)
+        self.assertEqual(rows, original)
+        self.assertEqual([p["start"].isoformat() for p in points],
+                         ["2026-04-01T23:00:00+08:00", "2026-04-02T00:00:00+08:00"])
+        self.assertEqual([p["state"] for p in points], [7.664, 0.001])
+        self.assertEqual([p["sum"] for p in points], [7.664, 7.665])
+
+    def test_nonfinite_energy_ignored(self):
+        rows = [{"starttime": "2026-01-01 08:23:01", "power": v}
+                for v in ("nan", "inf", -1, "invalid")]
+        self.assertEqual(util.order_statistic_points(rows), [])
 
     def test_invalid_rows_ignored(self):
         rows = [None, {"starttime": "bad", "power": 3}, {"starttime": "2026-01-01 08:00:00"}]

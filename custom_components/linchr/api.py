@@ -17,7 +17,7 @@ from .const import (
     RESERVE_UPDATE_TYPE,
     USER_AGENT,
 )
-from .util import mask_phone
+from .util import LINCHR_TZ, mask_phone
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -225,7 +225,7 @@ class LinchrApi:
         """拉取最近 N 天充电订单（POST JSON）。"""
         if self.user_uuid is None:
             await self.async_login()
-        end = datetime.now().astimezone()
+        end = datetime.now(LINCHR_TZ)
         start = end - timedelta(days=days)
         body = {
             "pageIndex": 1,
