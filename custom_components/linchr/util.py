@@ -180,6 +180,30 @@ def gun_status_key(realtime: dict[str, Any] | None) -> str | None:
     return GUN_STATUS_MAP.get(status_code(realtime.get("gunStatus")), mapped)
 
 
+def plug_state(realtime: dict[str, Any] | None) -> str | None:
+    """只把明确的连接信号交给自动化。停止充电本身不等于拔枪。"""
+    if not realtime:
+        return None
+    gun = status_code(realtime.get("gunStatus"))
+    charge = status_code(realtime.get("chargeStatus"))
+    if charge not in (0, 1, 2, 3):
+        return None
+    if gun == 2:
+        return "connected"
+    if gun in (1, 3) and charge in (1, 2):
+        return "connected"
+    if gun == 4 and charge in (0, 3):
+        if isinstance(realtime.get("power"), bool):
+            return None
+        try:
+            power = float(realtime.get("power"))
+        except (TypeError, ValueError):
+            return None
+        if 0 <= power < 0.1:
+            return "disconnected"
+    return None
+
+
 def status_code(value: Any) -> int | None:
     """接受整数和云端返回的数字字符串，避免将异常值截断为正常状态。"""
     if isinstance(value, str):

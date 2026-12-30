@@ -114,6 +114,23 @@ class OrderTests(unittest.TestCase):
 
 
 class StatusTests(unittest.TestCase):
+    def test_connector_is_independent_of_charging_cycle(self):
+        records = [(4, 0, 0), ("2", "0", "0"), (1, 1, 0.25), (3, 2, 3.16),
+                   (2, 3, 0), (2, 0, 0), ("4", "3", 0)]
+        self.assertEqual(
+            [util.plug_state(dict(gunStatus=g, chargeStatus=c, power=p))
+             for g, c, p in records],
+            ["disconnected"] + ["connected"] * 5 + ["disconnected"],
+        )
+
+    def test_ambiguous_connector_signals_are_unknown(self):
+        for item in (None, {}, {"gunStatus": 2}, {"gunStatus": 4, "chargeStatus": 0}):
+            self.assertIsNone(util.plug_state(item))
+        for g, c, p in [(1, 0, 0), (4, 1, 0), (4, 0, 3.1), (4, 0, "nan"),
+                        (4, 0, -1), (4, 3, "invalid"), (4, 0, False), (2, 4, 0), (True, 1, 0)]:
+            with self.subTest(g=g, c=c, p=p):
+                self.assertIsNone(util.plug_state(dict(gunStatus=g, chargeStatus=c, power=p)))
+
     def test_plug_transition_while_idle(self):
         for code, key in [(4, "idle"), (2, "plugged"), ("4", "idle"), ("2", "plugged")]:
             with self.subTest(code=code):

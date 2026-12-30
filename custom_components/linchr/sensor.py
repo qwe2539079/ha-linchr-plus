@@ -25,7 +25,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import LinchrCoordinator, LinchrGunData
 from .entity import LinchrEntity
-from .util import STATUS_OPTIONS
+from .util import STATUS_OPTIONS, plug_state
 
 PARALLEL_UPDATES = 0
 
@@ -99,7 +99,7 @@ SENSORS: tuple[LinchrSensorDescription, ...] = (
         key="session_energy",
         translation_key="session_energy",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=3,
         icon="mdi:lightning-bolt",
         value_fn=lambda gun: _float(gun.realtime.get("chargePower")),
@@ -148,7 +148,7 @@ SENSORS: tuple[LinchrSensorDescription, ...] = (
         key="period_energy",
         translation_key="period_energy",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
         icon="mdi:chart-bar",
         value_fn=lambda gun: _float(gun.power_info.get("power")),
@@ -164,7 +164,7 @@ SENSORS: tuple[LinchrSensorDescription, ...] = (
         key="period_average",
         translation_key="period_average",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
         icon="mdi:chart-line",
         value_fn=lambda gun: _float(gun.power_info.get("averagePower")),
@@ -173,7 +173,7 @@ SENSORS: tuple[LinchrSensorDescription, ...] = (
         key="week_energy",
         translation_key="week_energy",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
         icon="mdi:calendar-week",
         value_fn=lambda gun: gun.week_energy,
@@ -189,7 +189,7 @@ SENSORS: tuple[LinchrSensorDescription, ...] = (
         key="last_session_energy",
         translation_key="last_session_energy",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=3,
         icon="mdi:history",
         value_fn=lambda gun: gun.last_session_energy,
@@ -280,6 +280,7 @@ class LinchrSensor(LinchrEntity, SensorEntity):
         if key == "status":
             polled = gun.polled_at
             return {
+                "plug_state": plug_state(gun.realtime),
                 "gun_status": gun.realtime.get("gunStatus"),
                 "charge_status": gun.realtime.get("chargeStatus"),
                 "gun_name": gun.realtime.get("gunName"),
