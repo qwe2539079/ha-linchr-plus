@@ -180,6 +180,7 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
         self.api = api
         self.entry = entry
         self.account_id = api.user_uuid or api.phone
+        self.account_device_id: str | None = None
         self._device_info: dict[str, dict[str, Any]] = {}
         self._orders_cache: dict[str, tuple[datetime, dict[str, Any]]] = {}
         self._heavy_cache: dict[str, tuple[datetime, dict[str, dict[str, Any]]]] = {}

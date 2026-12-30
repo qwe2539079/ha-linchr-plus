@@ -69,7 +69,8 @@ class LinchrApi:
     async def async_login(self) -> None:
         """登录换取 token。并发场景下只登录一次。"""
         async with self._login_lock:
-            await self._async_login()
+            if self._token is None:
+                await self._async_login()
 
     async def _async_login(self) -> None:
         payload = await self._request(

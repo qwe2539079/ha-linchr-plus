@@ -66,7 +66,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LinchrConfigEntry) -> bo
     entry.runtime_data = coordinator
 
     # 账号设备作为父节点，各充电桩挂在其下
-    dr.async_get(hass).async_get_or_create(
+    account = dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, coordinator.account_id)},
         name=f"领充账号 {mask_phone(api.phone)}",
@@ -76,6 +76,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LinchrConfigEntry) -> bo
         configuration_url=WEB_URL,
     )
 
+    coordinator.account_device_id = account.id
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     _async_migrate_entity_ids(hass, entry)

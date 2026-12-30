@@ -62,6 +62,12 @@ class LinchrEntity(CoordinatorEntity[LinchrCoordinator]):
         name = info.get("deviceName") or serial
         if serial and serial not in str(name):
             name = f"{name} {serial}"
+        # 新版 HA 使用注册表设备 ID，旧版仍接收 (domain, identifier)。
+        parent = (
+            {"via_device_id": self.coordinator.account_device_id}
+            if hasattr(DeviceInfo, "via_device_id")
+            else {"via_device": (DOMAIN, self.coordinator.account_id)}
+        )
         return DeviceInfo(
             identifiers={(DOMAIN, self._device_id)},
             manufacturer="领充 Linchr",
@@ -70,5 +76,5 @@ class LinchrEntity(CoordinatorEntity[LinchrCoordinator]):
             serial_number=serial,
             sw_version=info.get("version"),
             configuration_url=WEB_URL,
-            via_device=(DOMAIN, self.coordinator.account_id),
+            **parent,
         )
