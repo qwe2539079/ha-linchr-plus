@@ -155,5 +155,28 @@
         "name": "预约结束时间"
       }
     }
+  },
+  "services": {
+    "get_orders": {
+      "name": "查询充电订单",
+      "description": "读取指定充电桩的一页订单。",
+      "fields": {
+        "entity_id": {
+          "name": "充电总开关"
+        },
+        "start": {
+          "name": "起始时间（含时区）"
+        },
+        "end": {
+          "name": "结束时间（含时区）"
+        },
+        "page": {
+          "name": "页码"
+        },
+        "size": {
+          "name": "每页数量"
+        }
+      }
+    }
   }
 }

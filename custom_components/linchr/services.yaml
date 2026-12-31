@@ -1,0 +1,29 @@
+get_orders:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          filter:
+            - integration: linchr
+              domain: switch
+    start:
+      required: true
+      selector:
+        text:
+    end:
+      required: true
+      selector:
+        text:
+    page:
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 100
+    size:
+      default: 100
+      selector:
+        number:
+          min: 1
+          max: 100

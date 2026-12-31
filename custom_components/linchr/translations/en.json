@@ -155,5 +155,28 @@
         "name": "Schedule end"
       }
     }
+  },
+  "services": {
+    "get_orders": {
+      "name": "Get charging orders",
+      "description": "Read one page of charging history.",
+      "fields": {
+        "entity_id": {
+          "name": "Charge switch"
+        },
+        "start": {
+          "name": "Start with time zone"
+        },
+        "end": {
+          "name": "End with time zone"
+        },
+        "page": {
+          "name": "Page"
+        },
+        "size": {
+          "name": "Page size"
+        }
+      }
+    }
   }
 }

@@ -13,6 +13,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceEntry
 
+from .order_service import register_orders
 from .api import LinchrApi, LinchrApiError, LinchrAuthError
 from .const import (
     CONF_HISTORY_YEARS,
@@ -39,6 +40,12 @@ PLATFORMS = [
 ]
 
 type LinchrConfigEntry = ConfigEntry[LinchrCoordinator]
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Register services once, including across entry reloads."""
+    register_orders(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: LinchrConfigEntry) -> bool:

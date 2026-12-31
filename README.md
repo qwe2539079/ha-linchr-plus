@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="custom_components/linchr/manifest.json"><strong>v1.3.3</strong></a>
+  <a href="custom_components/linchr/manifest.json"><strong>v1.3.4</strong></a>
   &nbsp;·&nbsp; 开发基准 <code>HA Core 2026.12.4</code>
   &nbsp;·&nbsp; <a href="LICENSE">MulanPSL-2.0</a>
 </p>
@@ -160,6 +160,7 @@ entities:
 
 | 版本 | 数据能力变化 |
 | --- | --- |
+| **1.3.4** | 新增只读订单查询动作。 |
 | **1.3.3** | 新增独立的充电枪连接属性。恢复本次电量、周期电量、周期平均电量、近 7 天电量和最近一单电量的趋势统计，保留原实体 ID。 |
 | **1.3.2** | 区分空闲和已插枪待机，修正物联网卡到期时间的时区，按订单开始小时合并同一小时内的多笔订单。 |
 
@@ -184,3 +185,7 @@ entities:
 本项目基于 [jhsm2010/ha-linchr v1.3.1](https://github.com/jhsm2010/ha-linchr/tree/416dddf9e762287f60f9db10ecefda02260f9d9a) 独立维护。感谢原作者 [@jhsm2010](https://github.com/jhsm2010) 的工作。原作版权归原权利人所有，沿用 [木兰宽松许可证第 2 版（MulanPSL-2.0）](LICENSE)。
 
 [反馈问题](https://github.com/qwe2539079/ha-linchr-plus/issues)时，请附上 HA 版本、集成版本、桩型及复现步骤，并遮盖账号、设备编号和订单信息。
+
+## 查询充电订单
+
+调用 `linchr.get_orders` 并请求响应。用 `entity_id` 指定有读取权限的充电总开关，`start`、`end` 为带时区的 ISO 时间，最长 31 天。页码 `page` 和每页条数 `size` 均为 1–100。返回 `orders`、`total`、`page`、`size` 和 `complete`。依次取页直到 complete 为真，跨页重复或总数变化时重新核对。原始订单时间按北京时间解释，编号可为空。查询失败不会返回空列表冒充成功。
